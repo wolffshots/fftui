@@ -148,17 +148,31 @@ your cycles. Alternatively set `FF_TOKEN` to a still-valid token to skip login
 
 Since December 2026 the website sends a Cloudflare Turnstile token with each
 login. fftui cannot solve that check, so a password login can fail with
-`turnstile_verification_failed`. When that happens fftui asks you to paste a
-token instead. Log in on the website in a browser, copy the `arb_auth_token`
-cookie value from the browser dev tools, and paste it. fftui caches it for
-about an hour. You can also set `FF_TOKEN` to that value. Your client id is
+`turnstile_verification_failed`. When that happens fftui asks you to paste your
+website session instead:
+
+1. Log in on the website in a browser.
+2. Open the browser dev tools and go to the Network tab.
+3. Pick any request to the login host (`FF_AUTH_URL`; fftui prints it).
+4. In its `Cookie` request header, copy the `sessionid` pair
+   (`sessionid=...`) and paste it into fftui. The full `Cookie` header also
+   works, but a very long paste can be cut off in the terminal.
+
+fftui keeps that session and uses it to get a new token each time the API
+rejects the old one. It calls the same endpoint the website uses for this, and
+that endpoint has no Turnstile check. You only paste again when the website
+ends the session. You can also set `FF_SESSION` to that value. If you leave the
+prompt blank, fftui asks for an `arb_auth_token` instead, as before.
+
+fftui reuses a token until the API rejects it, and saves the new token when
+the API sends one in the `X-Refreshed-Auth-Token` header. Your client id is
 auto-detected from the account after login; set `FF_CLIENT_ID` only to override
 it (or if the account has more than one client).
 
 If the account has OTP enabled, fftui prompts for the code (sent via WhatsApp/SMS)
 on the terminal before the UI opens. The minted token is then cached (in your OS
-cache dir, ~1h TTL) so later runs skip login — and the OTP — until it expires;
-`fftui --logout` clears it.
+cache dir) so later runs skip login, and the OTP, until the API rejects it;
+`fftui --logout` clears it and the cached session.
 
 #### User config file
 
@@ -200,6 +214,7 @@ FF_PASSWORD_CMD=op read "op://Personal/Future Forex/password"
 | Var | Default | Purpose |
 |---|---|---|
 | `FF_TOKEN` | — | token (bare or `Token <token>`); skips login if set |
+| `FF_SESSION` | — | website session: the `sessionid` pair (or the full `Cookie` header) of a request to the login host (`FF_AUTH_URL`); mints new tokens without a login |
 | `FF_USERNAME` / `FF_PASSWORD` | — | mint a token via CSRF login when no token is set |
 | `FF_PASSWORD_CMD` | — | shell one-liner that prints the password; used only when `FF_PASSWORD` is unset (e.g. `op read op://Personal/FutureForex/password`) |
 | `FF_CLIENT_ID` | auto | client id; auto-detected from the account after login — set to override |
@@ -216,7 +231,9 @@ FF_PASSWORD_CMD=op read "op://Personal/Future Forex/password"
 | `FF_FEE_TIERS` | built-in | FF success-fee tiers as `capital:percent,...`; also `--fee-tiers` |
 
 > Login is a two-step CSRF flow on a separate host that returns an
-> `arb_auth_token` (valid ~1 hour); `r` in the app re-mints and refreshes.
+> `arb_auth_token` and opens a website session. When the token expires, fftui
+> mints a new one from the session (`auth/regenerate-arb-otp/`), then falls
+> back to a login.
 
 ## Web UI
 
