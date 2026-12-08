@@ -144,7 +144,14 @@ FF_PASSWORD=your-password
 
 The app logs in with your email + password (CSRF flow), mints a token, and loads
 your cycles. Alternatively set `FF_TOKEN` to a still-valid token to skip login
-(they expire ~hourly). `r` in the app re-mints and refreshes. Your client id is
+(they expire ~hourly). `r` in the app re-mints and refreshes.
+
+Since December 2026 the website sends a Cloudflare Turnstile token with each
+login. fftui cannot solve that check, so a password login can fail with
+`turnstile_verification_failed`. When that happens fftui asks you to paste a
+token instead. Log in on the website in a browser, copy the `arb_auth_token`
+cookie value from the browser dev tools, and paste it. fftui caches it for
+about an hour. You can also set `FF_TOKEN` to that value. Your client id is
 auto-detected from the account after login; set `FF_CLIENT_ID` only to override
 it (or if the account has more than one client).
 

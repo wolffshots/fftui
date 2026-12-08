@@ -134,7 +134,16 @@ func main() {
 			// alt-screen UI. Headless has no terminal to read a code from.
 			live.OTPFunc = promptOTP
 		}
-		if err := live.EnsureToken(context.Background()); err != nil {
+		err := live.EnsureToken(context.Background())
+		if errors.Is(err, model.ErrTurnstile) && !*headless {
+			// Login from a script now hits a Turnstile check upstream. Let the
+			// user paste a token from a browser session instead of exiting.
+			if tok := promptToken(err); tok != "" {
+				live.SetToken(tok)
+				err = nil
+			}
+		}
+		if err != nil {
 			if !*headless {
 				fmt.Fprintln(os.Stderr, "login failed:", err)
 				os.Exit(1)
@@ -305,6 +314,20 @@ func promptOTP(detail string, channels []string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(line), nil
+}
+
+// promptToken explains a Turnstile login failure and reads a token the user
+// copied from a browser session. It returns "" if the user enters nothing.
+func promptToken(cause error) string {
+	fmt.Fprintln(os.Stderr, "login failed:", cause)
+	fmt.Fprintln(os.Stderr, "Log in on the website in a browser, then copy the arb_auth_token cookie value")
+	fmt.Fprintln(os.Stderr, "(browser dev tools, Application or Storage tab, Cookies). fftui caches it for about an hour.")
+	fmt.Fprint(os.Stderr, "Paste token (blank to quit): ")
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(line)
 }
 
 // parseDate parses an optional YYYY-MM-DD flag value; empty means unset and
