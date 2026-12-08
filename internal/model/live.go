@@ -152,14 +152,16 @@ func (s *LiveSource) mint(ctx context.Context) error {
 		return err
 	}
 	if err != nil {
+		sessErr := err
 		if s.otpErr != nil {
 			return s.otpErr // don't re-attempt the login: every POST texts another code
 		}
 		if s.Username == "" || s.Password == "" {
-			return ErrNeedBrowserLogin
+			return fmt.Errorf("%w (%v)", ErrNeedBrowserLogin, sessErr)
 		}
 		if token, err = s.loginFlow(ctx); err != nil {
-			return err
+			// Show why the session did not work as well as why the login failed.
+			return fmt.Errorf("%w (before the login: %v)", err, sessErr)
 		}
 	}
 	s.Token = token

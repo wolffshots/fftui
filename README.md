@@ -154,7 +154,9 @@ website session instead:
 1. Log in on account.futureforex.co.za in a browser.
 2. Open the browser dev tools and go to the Network tab.
 3. Pick any request to main.futureforex.co.za.
-4. Copy the value of its `Cookie` request header and paste it into fftui.
+4. In its `Cookie` request header, copy the `sessionid` pair
+   (`sessionid=...`) and paste it into fftui. The full `Cookie` header also
+   works, but a very long paste can be cut off in the terminal.
 
 fftui keeps that session and uses it to get a new token each time the API
 rejects the old one. It calls the same endpoint the website uses for this, and

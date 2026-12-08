@@ -197,3 +197,41 @@ func TestNormalizeSession(t *testing.T) {
 		}
 	}
 }
+
+// TestSessionMintSendsOneCSRFCookie: the pasted session has an old csrftoken
+// and the CSRF GET sets a new one for the parent domain. The regenerate POST
+// must carry exactly one csrftoken, the new one, and the matching header.
+func TestSessionMintSendsOneCSRFCookie(t *testing.T) {
+	isolateCache(t)
+	auth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case csrfPath:
+			http.SetCookie(w, &http.Cookie{Name: "csrftoken", Value: "new", Path: "/", Domain: ".futureforex.co.za"})
+			w.Write([]byte(`{"csrf_token":"new"}`))
+		case regenerateArbOTPPath:
+			var csrf []string
+			for _, c := range r.Cookies() {
+				if c.Name == "csrftoken" {
+					csrf = append(csrf, c.Value)
+				}
+			}
+			if len(csrf) != 1 || csrf[0] != "new" || r.Header.Get("X-CSRFToken") != "new" {
+				t.Logf("csrftoken cookies = %v, header = %q", csrf, r.Header.Get("X-CSRFToken"))
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			w.Write([]byte(`{"arb_errors":[],"arb_auth_token":"minted"}`))
+		}
+	}))
+	defer auth.Close()
+
+	s := &LiveSource{Session: "sessionid=s1; csrftoken=old", BaseURL: auth.URL, AuthURL: auth.URL,
+		Client: &http.Client{Timeout: 5 * time.Second}}
+	tok, err := s.mintFromSession(context.Background())
+	if err != nil || tok != "minted" {
+		t.Fatalf("tok=%q err=%v, want minted", tok, err)
+	}
+	if s.Session != "sessionid=s1; csrftoken=new" {
+		t.Fatalf("session = %q, want the new csrftoken kept", s.Session)
+	}
+}

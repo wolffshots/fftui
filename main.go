@@ -332,9 +332,10 @@ func promptOTP(detail string, channels []string) (string, error) {
 // returns "" if the user enters nothing.
 func promptSession() string {
 	fmt.Fprintln(os.Stderr, "Log in on account.futureforex.co.za in a browser. Open dev tools, Network tab,")
-	fmt.Fprintln(os.Stderr, "and pick any request to main.futureforex.co.za. Copy its Cookie request header.")
+	fmt.Fprintln(os.Stderr, "and pick any request to main.futureforex.co.za. In its Cookie request header,")
+	fmt.Fprintln(os.Stderr, "copy the sessionid pair (sessionid=...). The full Cookie header also works.")
 	fmt.Fprintln(os.Stderr, "fftui keeps that session and gets new tokens from it until the website ends it.")
-	fmt.Fprint(os.Stderr, "Paste Cookie header (blank to paste a token instead): ")
+	fmt.Fprint(os.Stderr, "Paste sessionid=... (blank to paste a token instead): ")
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	if err != nil {
 		return ""

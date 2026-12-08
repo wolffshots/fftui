@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/cookiejar"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -71,15 +71,8 @@ func (s *LiveSource) mintFromSession(ctx context.Context) (string, error) {
 	if s.Session == "" {
 		return "", ErrNoSession
 	}
-	authURL, err := url.Parse(s.AuthURL)
-	if err != nil {
-		return "", err
-	}
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		return "", err
-	}
-	jar.SetCookies(authURL, parseCookieHeader(s.Session))
+	jar := &nameJar{}
+	jar.SetCookies(nil, parseCookieHeader(s.Session))
 	client := &http.Client{Timeout: s.timeout(), Jar: jar}
 
 	// A fresh CSRF token for the POST. The GET also sets the csrftoken cookie
@@ -106,7 +99,11 @@ func (s *LiveSource) mintFromSession(ctx context.Context) (string, error) {
 	resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		s.dropSession()
-		return "", fmt.Errorf("%w (%s)", ErrNoSession, resp.Status)
+		body := strings.TrimSpace(string(raw))
+		if len(body) > 200 {
+			body = body[:200]
+		}
+		return "", fmt.Errorf("%w (%s: %s)", ErrNoSession, resp.Status, body)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("regenerate arb otp %s: %s", resp.Status, strings.TrimSpace(string(raw)))
@@ -128,7 +125,7 @@ func (s *LiveSource) mintFromSession(ctx context.Context) (string, error) {
 	}
 
 	// The auth host can rotate the session cookie. Keep the newest one.
-	s.keepSession(jar.Cookies(authURL))
+	s.keepSession(jar.Cookies(nil))
 
 	// The response carries the new token. It also carries a one-time code
 	// that the website trades for the same token. Use the code only when the
@@ -186,6 +183,32 @@ func (s *LiveSource) dropSession() {
 	s.Session = ""
 	clearToken(sessionCacheFile(s.Username))
 }
+
+// nameJar keeps one cookie per name, in the order first seen. It ignores
+// domain and path. A pasted session holds host-only cookies, and the auth host
+// can set the same name again for the parent domain. A standard jar keeps
+// both and sends two csrftoken cookies, which fails the CSRF check.
+type nameJar struct {
+	cookies []*http.Cookie
+}
+
+func (j *nameJar) SetCookies(_ *url.URL, cookies []*http.Cookie) {
+	for _, c := range cookies {
+		i := slices.IndexFunc(j.cookies, func(k *http.Cookie) bool { return k.Name == c.Name })
+		expired := c.MaxAge < 0 || c.Value == "" || (!c.Expires.IsZero() && c.Expires.Before(time.Now()))
+		switch {
+		case expired && i >= 0:
+			j.cookies = slices.Delete(j.cookies, i, i+1)
+		case expired:
+		case i >= 0:
+			j.cookies[i] = &http.Cookie{Name: c.Name, Value: c.Value}
+		default:
+			j.cookies = append(j.cookies, &http.Cookie{Name: c.Name, Value: c.Value})
+		}
+	}
+}
+
+func (j *nameJar) Cookies(_ *url.URL) []*http.Cookie { return j.cookies }
 
 // parseCookieHeader splits "a=1; b=2" into cookies.
 func parseCookieHeader(h string) []*http.Cookie {
