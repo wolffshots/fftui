@@ -119,8 +119,9 @@ const configTemplate = `# fftui user config. KEY=VALUE, read literally (no $ exp
 # Optional — supply a token directly to skip login (expires ~hourly):
 # FF_TOKEN=
 
-# Optional — the website session (the Cookie header of a request to
-# main.futureforex.co.za). fftui gets new tokens from it without a login.
+# Optional — the website session (sessionid=... from the Cookie header of a
+# request to the login host, FF_AUTH_URL). fftui gets new tokens from it
+# without a login.
 # FF_SESSION=
 
 # Idle-cash rate (% per year) credited to days the capital isn't in a trade.

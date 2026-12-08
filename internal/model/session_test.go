@@ -206,7 +206,7 @@ func TestSessionMintSendsOneCSRFCookie(t *testing.T) {
 	auth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case csrfPath:
-			http.SetCookie(w, &http.Cookie{Name: "csrftoken", Value: "new", Path: "/", Domain: ".futureforex.co.za"})
+			http.SetCookie(w, &http.Cookie{Name: "csrftoken", Value: "new", Path: "/", Domain: ".example.com"})
 			w.Write([]byte(`{"csrf_token":"new"}`))
 		case regenerateArbOTPPath:
 			var csrf []string

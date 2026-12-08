@@ -18,12 +18,12 @@ import (
 // Cloudflare Turnstile check that fftui cannot pass, so fftui keeps what that
 // login produced alive instead:
 //
-//  1. Sliding refresh. Data responses from srv can carry a new token in the
+//  1. Sliding refresh. Data host responses can carry a new token in the
 //     X-Refreshed-Auth-Token header. The website stores it on every response.
 //     rawGet does the same, so a token stays valid while fftui keeps polling.
 //
-//  2. Session mint. The login also opens a cookie session on the auth host
-//     (main). With that session the website mints a new arb token:
+//  2. Session mint. The login also opens a cookie session on the auth host.
+//     With that session the website mints a new arb token:
 //
 //     POST {auth}/api/auth/regenerate-arb-otp/  -> {"arb_otp_code", "arb_auth_token"?}
 //     POST {data}/api/validate-login-otp/       {"otp_code"} -> {"auth_token"}

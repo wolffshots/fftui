@@ -140,7 +140,7 @@ func main() {
 			// user paste the website session (preferred: fftui mints new
 			// tokens from it) or a token from a browser session instead.
 			fmt.Fprintln(os.Stderr, "login failed:", err)
-			if c := promptSession(); c != "" {
+			if c := promptSession(live.AuthURL); c != "" {
 				live.SetSession(c)
 				err = live.EnsureToken(context.Background())
 				if err != nil {
@@ -328,11 +328,12 @@ func promptOTP(detail string, channels []string) (string, error) {
 }
 
 // promptSession reads the website session cookies the user copied from a
-// browser. fftui mints new tokens from that session without a login. It
-// returns "" if the user enters nothing.
-func promptSession() string {
-	fmt.Fprintln(os.Stderr, "Log in on account.futureforex.co.za in a browser. Open dev tools, Network tab,")
-	fmt.Fprintln(os.Stderr, "and pick any request to main.futureforex.co.za. In its Cookie request header,")
+// browser. authURL is the auth host the cookies belong to. fftui mints new
+// tokens from that session without a login. It returns "" if the user enters
+// nothing.
+func promptSession(authURL string) string {
+	fmt.Fprintln(os.Stderr, "Log in on the website in a browser. Open dev tools, Network tab, and pick")
+	fmt.Fprintln(os.Stderr, "any request to "+authURL+". In its Cookie request header,")
 	fmt.Fprintln(os.Stderr, "copy the sessionid pair (sessionid=...). The full Cookie header also works.")
 	fmt.Fprintln(os.Stderr, "fftui keeps that session and gets new tokens from it until the website ends it.")
 	fmt.Fprint(os.Stderr, "Paste sessionid=... (blank to paste a token instead): ")

@@ -151,9 +151,9 @@ login. fftui cannot solve that check, so a password login can fail with
 `turnstile_verification_failed`. When that happens fftui asks you to paste your
 website session instead:
 
-1. Log in on account.futureforex.co.za in a browser.
+1. Log in on the website in a browser.
 2. Open the browser dev tools and go to the Network tab.
-3. Pick any request to main.futureforex.co.za.
+3. Pick any request to the login host (`FF_AUTH_URL`; fftui prints it).
 4. In its `Cookie` request header, copy the `sessionid` pair
    (`sessionid=...`) and paste it into fftui. The full `Cookie` header also
    works, but a very long paste can be cut off in the terminal.
@@ -214,7 +214,7 @@ FF_PASSWORD_CMD=op read "op://Personal/Future Forex/password"
 | Var | Default | Purpose |
 |---|---|---|
 | `FF_TOKEN` | — | token (bare or `Token <token>`); skips login if set |
-| `FF_SESSION` | — | website session: the `Cookie` header of a request to main.futureforex.co.za (or a bare `sessionid`); mints new tokens without a login |
+| `FF_SESSION` | — | website session: the `sessionid` pair (or the full `Cookie` header) of a request to the login host (`FF_AUTH_URL`); mints new tokens without a login |
 | `FF_USERNAME` / `FF_PASSWORD` | — | mint a token via CSRF login when no token is set |
 | `FF_PASSWORD_CMD` | — | shell one-liner that prints the password; used only when `FF_PASSWORD` is unset (e.g. `op read op://Personal/FutureForex/password`) |
 | `FF_CLIENT_ID` | auto | client id; auto-detected from the account after login — set to override |
