@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -85,5 +86,16 @@ func TestExpiredTokenOTPLatch(t *testing.T) {
 	}
 	if loginPosts != 1 {
 		t.Fatalf("retries re-POSTed the login %d times in total; each POST texts the user a code", loginPosts)
+	}
+}
+
+func TestParseLoginResponseTurnstile(t *testing.T) {
+	raw := []byte(`{"detail": "Verification failed. Please try again.", "type": "turnstile_verification_failed"}`)
+	_, otp, err := parseLoginResponse(403, raw)
+	if otp != nil {
+		t.Fatalf("otp = %+v, want nil", otp)
+	}
+	if !errors.Is(err, ErrTurnstile) {
+		t.Fatalf("err = %v, want ErrTurnstile", err)
 	}
 }

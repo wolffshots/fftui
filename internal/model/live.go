@@ -260,6 +260,9 @@ func parseLoginResponse(status int, raw []byte) (string, *otpChallenge, error) {
 	if body.Type == "error.otp_required" {
 		return "", &otpChallenge{detail: body.Detail, channels: body.OTPChannels}, nil
 	}
+	if body.Type == "turnstile_verification_failed" {
+		return "", nil, fmt.Errorf("%w (%d): %s", ErrTurnstile, status, strings.TrimSpace(string(raw)))
+	}
 	if status < 200 || status >= 300 {
 		return "", nil, fmt.Errorf("login failed (%d): %s", status, strings.TrimSpace(string(raw)))
 	}
@@ -282,6 +285,24 @@ func (s *LiveSource) httpClient() *http.Client {
 		return s.Client
 	}
 	return &http.Client{Timeout: 60 * time.Second}
+}
+
+// ErrTurnstile marks a login the auth host rejected because it carried no
+// Cloudflare Turnstile token. The website now sends cf_turnstile_response with
+// every login. Only a real browser can solve that check, so fftui cannot mint a
+// token itself. The caller can ask the user for a token from a browser session.
+var ErrTurnstile = errors.New("the website now requires a Cloudflare Turnstile check that fftui cannot pass")
+
+// SetToken stores a token the user supplied (for example one copied from a
+// browser session) and caches it so later runs within the TTL reuse it.
+func (s *LiveSource) SetToken(token string) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return
+	}
+	s.Token = token
+	s.otpErr = nil
+	saveToken(tokenCacheFile(s.Username), token, time.Now())
 }
 
 // errUnauthorized marks a 401 from the data API so authGet can re-mint the token.
