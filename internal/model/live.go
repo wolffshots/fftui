@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -34,7 +35,8 @@ const (
 // full history from the dashboard's CSV export (cycle_list/<client>/?download=csv);
 // the arb.go methods read the live current-cycle status and market spread.
 type LiveSource struct {
-	Token    string       // raw token or "Token <token>"; if empty, minted via login
+	Token    string       // raw token or "Token <token>"; if empty, minted via session or login
+	Session  string       // website session cookies on the auth host ("sessionid=..."); mints new tokens
 	ClientID string       // your client id from the dashboard URL, e.g. "1234"
 	BaseURL  string       // data host, e.g. https://srv.futureforex.co.za
 	AuthURL  string       // auth host, e.g. https://main.futureforex.co.za
@@ -68,6 +70,8 @@ type otpChallenge struct {
 // NewLiveSource builds a source from the environment:
 //
 //	FF_TOKEN      a token ("<t>" or "Token <t>"); skips login if set
+//	FF_SESSION    website session cookies from a browser ("sessionid=..." or
+//	              a bare sessionid); mints new tokens without a login
 //	FF_USERNAME   \ used to mint a token via the CSRF login flow
 //	FF_PASSWORD   /
 //	FF_CLIENT_ID  client id in /api/cycle_list/<id>/ (optional; auto-detected)
@@ -85,6 +89,7 @@ func NewLiveSource() *LiveSource {
 	}
 	return &LiveSource{
 		Token:    os.Getenv("FF_TOKEN"),
+		Session:  normalizeSession(os.Getenv("FF_SESSION")),
 		ClientID: clientID,
 		BaseURL:  strings.TrimRight(base, "/"),
 		AuthURL:  strings.TrimRight(auth, "/"),
@@ -94,59 +99,97 @@ func NewLiveSource() *LiveSource {
 	}
 }
 
-// EnsureToken mints the auth token if one isn't already set, running the full
-// CSRF + login flow (including any OTP prompt via OTPFunc). Call it before the
-// alt-screen UI starts so an OTP prompt lands on the terminal. A no-op when a
-// token is already configured (e.g. FF_TOKEN).
-func (s *LiveSource) EnsureToken(ctx context.Context) error { return s.ensureToken(ctx) }
+// EnsureToken makes sure the source has a token the API accepts. It reuses a
+// configured or cached token, and checks it with one cheap request. If the
+// API rejects it, it mints a new one from the website session, then from a
+// login (with any OTP prompt via OTPFunc). Call it before the alt-screen UI
+// starts so an OTP prompt lands on the terminal.
+func (s *LiveSource) EnsureToken(ctx context.Context) error {
+	if err := s.ensureToken(ctx); err != nil {
+		return err
+	}
+	_, err := s.authGet(ctx, "/api/client_list/")
+	return err
+}
 
-// Logout removes this account's cached token so the next run logs in afresh
-// (re-prompting for an OTP if the account needs one). No-op if nothing is cached.
-func (s *LiveSource) Logout() { clearToken(tokenCacheFile(s.Username)) }
+// Logout removes this account's cached token and session so the next run logs
+// in afresh (re-prompting for an OTP if the account needs one).
+func (s *LiveSource) Logout() {
+	clearToken(tokenCacheFile(s.Username))
+	clearToken(sessionCacheFile(s.Username))
+}
 
-// ensureToken mints a fresh token from credentials when none is configured. A
-// no-op if a token is already present.
+// ErrNeedBrowserLogin marks a source that has no token and no way to mint
+// one: no valid session and no credentials. The caller can ask the user for
+// a session or token from a browser.
+var ErrNeedBrowserLogin = errors.New("no valid token or website session, and no FF_USERNAME/FF_PASSWORD to log in")
+
+// ensureToken loads a token when none is set: the cache first, then a mint.
+// A no-op if a token is already present.
 func (s *LiveSource) ensureToken(ctx context.Context) error {
+	if s.Session == "" {
+		if c, ok := loadSession(sessionCacheFile(s.Username)); ok {
+			s.Session = c
+		}
+	}
 	if s.Token != "" {
 		return nil
 	}
-	if s.otpErr != nil {
-		return s.otpErr // don't re-attempt the login: every POST texts another code
-	}
-	if s.Username == "" || s.Password == "" {
-		return fmt.Errorf("no FF_TOKEN set and no FF_USERNAME/PASSWORD to mint one")
-	}
-
-	// Reuse a cached token when one is still fresh — skips login (and any OTP).
-	cacheFile := tokenCacheFile(s.Username)
-	if tok, ok := loadToken(cacheFile, time.Now()); ok {
+	// Reuse a cached token. The API decides if it is still valid: a 401 sends
+	// authGet back through mint.
+	if tok, ok := loadToken(tokenCacheFile(s.Username)); ok {
 		s.Token = tok
 		return nil
 	}
+	return s.mint(ctx)
+}
 
+// mint gets a new token. It tries the website session first, because that
+// needs no Turnstile check and no OTP. Then it tries a login.
+func (s *LiveSource) mint(ctx context.Context) error {
+	token, err := s.mintFromSession(ctx)
+	if err != nil && !errors.Is(err, ErrNoSession) {
+		return err
+	}
+	if err != nil {
+		if s.otpErr != nil {
+			return s.otpErr // don't re-attempt the login: every POST texts another code
+		}
+		if s.Username == "" || s.Password == "" {
+			return ErrNeedBrowserLogin
+		}
+		if token, err = s.loginFlow(ctx); err != nil {
+			return err
+		}
+	}
+	s.Token = token
+	saveToken(tokenCacheFile(s.Username), token, time.Now()) // persist for the next run
+	return nil
+}
+
+// loginFlow runs the CSRF + login flow and keeps the session it opens.
+func (s *LiveSource) loginFlow(ctx context.Context) (string, error) {
 	// A dedicated client with a cookie jar so the csrftoken cookie set by the
 	// GET is replayed on the login POST (Django's double-submit CSRF check).
 	jar, err := cookiejar.New(nil)
 	if err != nil {
-		return err
+		return "", err
 	}
-	timeout := 60 * time.Second
-	if s.Client != nil && s.Client.Timeout > 0 {
-		timeout = s.Client.Timeout
-	}
-	client := &http.Client{Timeout: timeout, Jar: jar}
+	client := &http.Client{Timeout: s.timeout(), Jar: jar}
 
 	csrf, err := s.fetchCSRF(ctx, client)
 	if err != nil {
-		return err
+		return "", err
 	}
 	token, err := s.login(ctx, client, csrf)
 	if err != nil {
-		return err
+		return "", err
 	}
-	s.Token = token
-	saveToken(cacheFile, token, time.Now()) // persist for the next run
-	return nil
+	// The login also opens a website session. Keep it to mint later tokens.
+	if u, err := url.Parse(s.AuthURL); err == nil {
+		s.keepSession(jar.Cookies(u))
+	}
+	return token, nil
 }
 
 // fetchCSRF performs step 1: GET the csrf token (also sets the csrftoken cookie).
@@ -223,7 +266,9 @@ func (s *LiveSource) login(ctx context.Context, client *http.Client, csrf string
 // attemptLogin POSTs the credentials (optionally with an OTP), returning the
 // token on success or a non-nil otpChallenge when the API asks for an OTP.
 func (s *LiveSource) attemptLogin(ctx context.Context, client *http.Client, csrf, otpToken, otpMethod string) (string, *otpChallenge, error) {
-	payload := map[string]string{"username": s.Username, "password": s.Password}
+	// remember_me asks the auth host for a long (30 day) session, which
+	// mintFromSession then uses. The website sends it from its phone login.
+	payload := map[string]any{"username": s.Username, "password": s.Password, "remember_me": true}
 	if otpToken != "" {
 		payload["otp_token"] = otpToken
 		payload["otp_method"] = otpMethod
@@ -294,7 +339,7 @@ func (s *LiveSource) httpClient() *http.Client {
 var ErrTurnstile = errors.New("the website now requires a Cloudflare Turnstile check that fftui cannot pass")
 
 // SetToken stores a token the user supplied (for example one copied from a
-// browser session) and caches it so later runs within the TTL reuse it.
+// browser session) and caches it so later runs reuse it.
 func (s *LiveSource) SetToken(token string) {
 	token = strings.TrimSpace(token)
 	if token == "" {

@@ -119,6 +119,10 @@ const configTemplate = `# fftui user config. KEY=VALUE, read literally (no $ exp
 # Optional — supply a token directly to skip login (expires ~hourly):
 # FF_TOKEN=
 
+# Optional — the website session (the Cookie header of a request to
+# main.futureforex.co.za). fftui gets new tokens from it without a login.
+# FF_SESSION=
+
 # Idle-cash rate (% per year) credited to days the capital isn't in a trade.
 # Track the reserve bank rate here: a flat rate ("6.25") or a dated schedule,
 # base rate then YYYY-MM-DD:rate for each change. Each idle day earns the rate

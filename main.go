@@ -135,12 +135,23 @@ func main() {
 			live.OTPFunc = promptOTP
 		}
 		err := live.EnsureToken(context.Background())
-		if errors.Is(err, model.ErrTurnstile) && !*headless {
+		if (errors.Is(err, model.ErrTurnstile) || errors.Is(err, model.ErrNeedBrowserLogin)) && !*headless {
 			// Login from a script now hits a Turnstile check upstream. Let the
-			// user paste a token from a browser session instead of exiting.
-			if tok := promptToken(err); tok != "" {
-				live.SetToken(tok)
-				err = nil
+			// user paste the website session (preferred: fftui mints new
+			// tokens from it) or a token from a browser session instead.
+			fmt.Fprintln(os.Stderr, "login failed:", err)
+			if c := promptSession(); c != "" {
+				live.SetSession(c)
+				err = live.EnsureToken(context.Background())
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "session did not work:", err)
+				}
+			}
+			if err != nil {
+				if tok := promptToken(); tok != "" {
+					live.SetToken(tok)
+					err = live.EnsureToken(context.Background())
+				}
 			}
 		}
 		if err != nil {
@@ -316,12 +327,26 @@ func promptOTP(detail string, channels []string) (string, error) {
 	return strings.TrimSpace(line), nil
 }
 
-// promptToken explains a Turnstile login failure and reads a token the user
-// copied from a browser session. It returns "" if the user enters nothing.
-func promptToken(cause error) string {
-	fmt.Fprintln(os.Stderr, "login failed:", cause)
-	fmt.Fprintln(os.Stderr, "Log in on the website in a browser, then copy the arb_auth_token cookie value")
-	fmt.Fprintln(os.Stderr, "(browser dev tools, Application or Storage tab, Cookies). fftui caches it for about an hour.")
+// promptSession reads the website session cookies the user copied from a
+// browser. fftui mints new tokens from that session without a login. It
+// returns "" if the user enters nothing.
+func promptSession() string {
+	fmt.Fprintln(os.Stderr, "Log in on account.futureforex.co.za in a browser. Open dev tools, Network tab,")
+	fmt.Fprintln(os.Stderr, "and pick any request to main.futureforex.co.za. Copy its Cookie request header.")
+	fmt.Fprintln(os.Stderr, "fftui keeps that session and gets new tokens from it until the website ends it.")
+	fmt.Fprint(os.Stderr, "Paste Cookie header (blank to paste a token instead): ")
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(line)
+}
+
+// promptToken reads a token the user copied from a browser session. It
+// returns "" if the user enters nothing.
+func promptToken() string {
+	fmt.Fprintln(os.Stderr, "Copy the arb_auth_token cookie value instead (dev tools, Application or")
+	fmt.Fprintln(os.Stderr, "Storage tab, Cookies). fftui keeps it until the API rejects it.")
 	fmt.Fprint(os.Stderr, "Paste token (blank to quit): ")
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	if err != nil {

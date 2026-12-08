@@ -9,13 +9,12 @@ import (
 	"time"
 )
 
-// Token persistence: the minted arb_auth_token is cached on disk between runs so
-// an OTP-protected account doesn't have to re-authenticate every launch. The
-// token lives ~1h server-side; a stale one is caught by the 401 re-mint path.
-
-// tokenTTL is how long a cached token is trusted before we re-login. The API
-// token lives ~1h (Max-Age 3600); the margin avoids using one about to expire.
-const tokenTTL = 55 * time.Minute
+// Token persistence: the arb_auth_token is cached on disk between runs so an
+// account does not have to log in at every launch. fftui reuses the cached
+// token until the API rejects it. A rejected token is caught by the 401
+// re-mint path, and a token the server refreshes is saved again.
+//
+// The website session cookies (see session.go) are cached beside it.
 
 type cachedToken struct {
 	Token   string `json:"token"`
@@ -24,22 +23,29 @@ type cachedToken struct {
 
 // tokenCacheFile returns a per-account cache path under the user's cache dir, or
 // "" when it can't be determined (caching is then a no-op). Keyed by a hash of
-// the username so the email is never written into the path.
-func tokenCacheFile(username string) string {
+// the username so the email is never written into the path. A run without a
+// username (a pasted token or session only) uses the "default" key.
+func tokenCacheFile(username string) string { return cacheFile("token", username) }
+
+// sessionCacheFile is the cache path for the website session cookies.
+func sessionCacheFile(username string) string { return cacheFile("session", username) }
+
+func cacheFile(kind, username string) string {
 	if username == "" {
-		return ""
+		username = "default"
 	}
 	dir, err := os.UserCacheDir()
 	if err != nil {
 		return ""
 	}
 	sum := sha256.Sum256([]byte(username))
-	return filepath.Join(dir, "fftui", "token-"+hex.EncodeToString(sum[:])[:16]+".json")
+	return filepath.Join(dir, "fftui", kind+"-"+hex.EncodeToString(sum[:])[:16]+".json")
 }
 
-// loadToken returns a cached token from path when it exists and is younger than
-// tokenTTL; ok is false on any miss (missing, unreadable, malformed, expired).
-func loadToken(path string, now time.Time) (token string, ok bool) {
+// loadToken returns a cached value from path. ok is false on any miss
+// (missing, unreadable, malformed). Age is not checked: the server decides
+// when a token or session is no longer valid.
+func loadToken(path string) (token string, ok bool) {
 	if path == "" {
 		return "", false
 	}
@@ -49,9 +55,6 @@ func loadToken(path string, now time.Time) (token string, ok bool) {
 	}
 	var c cachedToken
 	if err := json.Unmarshal(raw, &c); err != nil || c.Token == "" {
-		return "", false
-	}
-	if now.Sub(time.Unix(c.SavedAt, 0)) > tokenTTL {
 		return "", false
 	}
 	return c.Token, true
@@ -77,3 +80,9 @@ func clearToken(path string) {
 		_ = os.Remove(path)
 	}
 }
+
+// loadSession and saveSession store the website session cookies. They use the
+// same file format as the token cache.
+func loadSession(path string) (string, bool) { return loadToken(path) }
+
+func saveSession(path, cookies string) { saveToken(path, cookies, time.Now()) }

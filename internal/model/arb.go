@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
+	"time"
 )
 
 // This file adds the live-only arbitrage dashboard data that cycle_list doesn't
@@ -283,10 +285,10 @@ func (s *LiveSource) authGet(ctx context.Context, path string) ([]byte, error) {
 		return nil, err
 	}
 	raw, err := s.rawGet(ctx, path)
-	if errors.Is(err, errUnauthorized) && s.Username != "" && s.Password != "" {
-		s.Token = ""
+	if errors.Is(err, errUnauthorized) {
 		clearToken(tokenCacheFile(s.Username)) // the cached token is stale
-		if err = s.ensureToken(ctx); err != nil {
+		if err = s.mint(ctx); err != nil {
+			s.Token = ""
 			return nil, err
 		}
 		raw, err = s.rawGet(ctx, path)
@@ -308,6 +310,12 @@ func (s *LiveSource) rawGet(ctx context.Context, path string) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
+	// The data host slides the token forward on use. Keep the new one so the
+	// session lasts while fftui keeps polling.
+	if fresh := strings.TrimSpace(resp.Header.Get(refreshedTokenHeader)); fresh != "" && fresh != s.Token {
+		s.Token = fresh
+		saveToken(tokenCacheFile(s.Username), fresh, time.Now())
+	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		return nil, errUnauthorized
 	}
